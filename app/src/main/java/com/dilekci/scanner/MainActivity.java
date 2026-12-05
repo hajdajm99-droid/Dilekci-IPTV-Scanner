@@ -4,9 +4,10 @@ import androidx.media3.common.*; import androidx.media3.exoplayer.ExoPlayer;
 import java.util.HashSet; import java.util.ArrayList; import java.util.Collections; import java.util.List; import android.provider.MediaStore; import java.io.*; import java.net.*; import java.nio.charset.StandardCharsets; import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
- EditText url,user,pass; TextView status; Button start,local,xt,save,stop,addUrl,addXt,addFiles,merge,clear; TextView sourcesLabel; final ArrayList<Source> sources=new ArrayList<>(); long lastReport; static class Source { final String address; final Uri file; Source(String a,Uri f){address=a;file=f;} } volatile boolean cancelled; volatile boolean busy; File result; int total,ok,fail,channelCount,duplicates,stalls,unopened; Handler main=new Handler(Looper.getMainLooper()); ExoPlayer player; volatile CountDownLatch pending; volatile boolean playable;
- @Override public void onCreate(Bundle b){super.onCreate(b); ScrollView scroll=new ScrollView(this); LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,24,24,24); scroll.addView(l); setContentView(scroll); TextView title=new TextView(this); title.setText("DİLEKÇİ IPTV SCANNER PRO"); title.setTextSize(24); l.addView(title); url=field(l,"HTTP / HTTPS M3U adresi veya Xtream sunucusu"); user=field(l,"Xtream kullanıcı adı"); pass=field(l,"Xtream parola"); pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); start=button(l,"URL tara",()->begin(url.getText().toString().trim(),null)); xt=button(l,"Xtream Codes tara",()->startXtream()); local=button(l,"Dosyadan M3U / M3U8 seç",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);}); addUrl=button(l,"URL listeye ekle",()->{String a=url.getText().toString().trim();if(a.startsWith("http://")||a.startsWith("https://"))addSource(new Source(a,null));else status.setText("Geçerli URL girin");}); addXt=button(l,"Xtream listeye ekle",()->startXtream(true)); addFiles=button(l,"Birden fazla M3U dosyası ekle",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,3);}); sourcesLabel=new TextView(this);sourcesLabel.setText("Eklenen liste: 0");l.addView(sourcesLabel); merge=button(l,"Listeleri birleştir ve tara",()->{if(sources.isEmpty())status.setText("Önce liste ekleyin");else beginSources(new ArrayList<>(sources));}); clear=button(l,"Eklenen listeleri temizle",()->{sources.clear();sourcesLabel.setText("Eklenen liste: 0");}); stop=button(l,"Taramayı durdur",()->{cancelled=true; if(pending!=null)pending.countDown();}); save=button(l,"Başarılı kanalları M3U kaydet",()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("audio/x-mpegurl");i.putExtra(Intent.EXTRA_TITLE,"basarili_kanallar.m3u");startActivityForResult(i,2);}); save.setEnabled(false);stop.setEnabled(false);status=new TextView(this);status.setTextSize(20);status.setText("Yalnızca erişim izniniz olan yayınları tarayın.");l.addView(status); }
- void addSource(Source source){sources.add(source);sourcesLabel.setText("Eklenen liste: "+sources.size());}
+ EditText url,user,pass; TextView status; Button start,local,xt,save,stop,addUrl,addXt,addFiles,merge,clear; TextView sourcesLabel; final ArrayList<Source> sources=new ArrayList<>(); long lastReport; static class Source { final String address; final Uri file; final int kind; Source(String a,Uri f){this(a,f,f!=null?0:1);} Source(String a,Uri f,int k){address=a;file=f;kind=k;} } volatile boolean cancelled; volatile boolean busy; File result; int total,ok,fail,channelCount,duplicates,stalls,unopened; Handler main=new Handler(Looper.getMainLooper()); ExoPlayer player; volatile CountDownLatch pending; volatile boolean playable; Player.Listener activeListener;
+ @Override public void onCreate(Bundle b){super.onCreate(b); ScrollView scroll=new ScrollView(this); LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,24,24,24); scroll.addView(l); setContentView(scroll); TextView title=new TextView(this); title.setText("DİLEKÇİ IPTV SCANNER PRO V5"); title.setTextSize(24); l.addView(title); url=field(l,"HTTP / HTTPS M3U adresi veya Xtream sunucusu"); user=field(l,"Xtream kullanıcı adı"); pass=field(l,"Xtream parola"); pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); start=button(l,"URL tara",()->begin(url.getText().toString().trim(),null)); xt=button(l,"Xtream Codes tara",()->startXtream()); local=button(l,"Dosyadan M3U / M3U8 seç",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);}); addUrl=button(l,"URL listeye ekle",()->{String a=url.getText().toString().trim();if(a.startsWith("http://")||a.startsWith("https://"))addSource(new Source(a,null));else status.setText("Geçerli URL girin");}); addXt=button(l,"Xtream listeye ekle",()->startXtream(true)); addFiles=button(l,"Birden fazla M3U dosyası ekle",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,3);}); sourcesLabel=new TextView(this);updateSourcesLabel();l.addView(sourcesLabel); merge=button(l,"Listeleri birleştir ve tara",()->{if(sources.isEmpty())status.setText("Önce liste ekleyin");else beginSources(new ArrayList<>(sources));}); clear=button(l,"Eklenen listeleri temizle",()->{sources.clear();updateSourcesLabel();}); stop=button(l,"Taramayı durdur",()->{cancelled=true; if(pending!=null)pending.countDown();}); save=button(l,"Başarılı kanalları M3U kaydet",()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("audio/x-mpegurl");i.putExtra(Intent.EXTRA_TITLE,"basarili_kanallar.m3u");startActivityForResult(i,2);}); save.setEnabled(false);stop.setEnabled(false);status=new TextView(this);status.setTextSize(20);status.setText("Yalnızca erişim izniniz olan yayınları tarayın.");l.addView(status); }
+ void updateSourcesLabel(){int files=0,urls=0,xtream=0;for(Source s:sources){if(s.kind==0)files++;else if(s.kind==1)urls++;else xtream++;}sourcesLabel.setText("M3U dosyası: "+files+"\nM3U URL: "+urls+"\nXtream Codes: "+xtream+"\nToplam eklenen liste: "+sources.size());}
+ void addSource(Source source){sources.add(source);updateSourcesLabel();}
  void startXtream(){startXtream(false);}
  void startXtream(boolean add){
   String base=url.getText().toString().trim(), username=user.getText().toString().trim(), password=pass.getText().toString();
@@ -16,7 +17,7 @@ public class MainActivity extends Activity {
    if((!server.getProtocol().equals("http")&&!server.getProtocol().equals("https"))||server.getHost().isEmpty()||server.getUserInfo()!=null)throw new IOException();
    String path=server.getPath().replaceAll("/+$", "").replaceFirst("/(get|player_api)\\.php$", "");
    String endpoint=server.getProtocol()+"://"+server.getAuthority()+path+"/get.php";
-   String address=endpoint+"?username="+URLEncoder.encode(username,"UTF-8")+"&password="+URLEncoder.encode(password,"UTF-8")+"&type=m3u_plus&output=ts"; if(add)addSource(new Source(address,null));else begin(address,null);
+   String address=endpoint+"?username="+URLEncoder.encode(username,"UTF-8")+"&password="+URLEncoder.encode(password,"UTF-8")+"&type=m3u_plus&output=ts"; if(add)addSource(new Source(address,null,2));else beginSources(Collections.singletonList(new Source(address,null,2)));
   }catch(Exception e){status.setText("Geçersiz sunucu adresi. http:// veya https:// ile başlayın.");}
  }
  EditText field(LinearLayout l,String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);l.addView(e);return e;} Button button(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->r.run());l.addView(b);return b;}
@@ -40,21 +41,24 @@ public class MainActivity extends Activity {
     }
     }
  }
- report("Kanal sayımı tamamlandı");HashSet<String> seen=new HashSet<>();
-    try(BufferedReader q=new BufferedReader(new InputStreamReader(new FileInputStream(queue),StandardCharsets.UTF_8));BufferedWriter out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(result),StandardCharsets.UTF_8))){
+ report("Kanal sayımı tamamlandı");android.database.sqlite.SQLiteDatabase seen=android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(new File(getCacheDir(),"scan_seen.db"),null);
+    try{seen.execSQL("DROP TABLE IF EXISTS seen");seen.execSQL("CREATE TABLE seen (url TEXT PRIMARY KEY)");seen.beginTransaction();
+    try{
+    try(BufferedReader q=new BufferedReader(new InputStreamReader(new FileInputStream(queue),StandardCharsets.UTF_8),65536);BufferedWriter out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(result),StandardCharsets.UTF_8),65536)){
      out.write("#EXTM3U\n");String meta,link;while(!cancelled&&(meta=q.readLine())!=null&&(link=q.readLine())!=null){
-      int outcome=seen.add(link)?probe(link):3;if(cancelled)break;
-      if(outcome==0){out.write(meta+"\n"+link+"\n");ok++;}else{fail++;if(outcome==3)duplicates++;else if(outcome==2)stalls++;else unopened++;}total++;long now=SystemClock.elapsedRealtime();if(now-lastReport>=500){lastReport=now;report("Taranıyor");}
+      ContentValues entry=new ContentValues();entry.put("url",link);long inserted=seen.insertWithOnConflict("seen",null,entry,android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE);int outcome=inserted!=-1?probe(link):3;if(cancelled)break;
+      if(outcome==0){out.write(meta+"\n"+link+"\n");ok++;}else{fail++;if(outcome==3)duplicates++;else if(outcome==2)stalls++;else unopened++;}total++;if(total%500==0){seen.setTransactionSuccessful();seen.endTransaction();seen.beginTransaction();}long now=SystemClock.elapsedRealtime();if(now-lastReport>=500){lastReport=now;report("Taranıyor");}
      }
     }
+    seen.setTransactionSuccessful();}finally{if(seen.inTransaction())seen.endTransaction();}}finally{seen.close();new File(getCacheDir(),"scan_seen.db").delete();}
    }catch(Exception e){if(e instanceof SocketTimeoutException)ending="Bağlantı zaman aşımı";else if(e instanceof UnknownHostException)ending="Sunucu bulunamadı";else if(e instanceof javax.net.ssl.SSLException)ending="HTTPS güvenli bağlantı hatası";else if(e.getMessage()!=null&&e.getMessage().matches("HTTP [0-9]{3}"))ending="Sunucu hatası: "+e.getMessage();else ending="Liste okunamadı veya yazılamadı";}
    finally{queue.delete();}
-   if(ending.equals("Tamamlandı")&&total==0)ending="Listede taranabilir kanal bulunamadı";if(cancelled)ending="Durduruldu (kısmi sonuç)";if(!cancelled&&ending.equals("Tamamlandı")&&ok>0){try{ending+="\nİndirilenler: "+autoSave();}catch(Exception e){ending+="\nOtomatik kayıt başarısız; elle kaydetmeyi deneyin.";}}report(ending);main.post(()->{busy=false;controls(false);});
+   if(ending.equals("Tamamlandı")&&total==0)ending="Listede taranabilir kanal bulunamadı";if(cancelled)ending="Durduruldu (kısmi sonuç)";if(!cancelled&&ending.equals("Tamamlandı")&&ok>0){try{ending+="\nİndirilenler: "+autoSave();}catch(Exception e){ending+="\nOtomatik kayıt başarısız; elle kaydetmeyi deneyin.";}}report(ending);main.post(()->{if(player!=null){player.release();player=null;}busy=false;controls(false);});
   }).start();
  }
  String autoSave()throws IOException{
   if(Build.VERSION.SDK_INT<29)throw new IOException("Android 10 gerekli");
-  String name="Dilekci_Basarili_Kanallar_"+System.currentTimeMillis()+".m3u";
+  String name="Dilekci_Basarili_Kanallar_V5_"+System.currentTimeMillis()+".m3u";
   ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);values.put(MediaStore.MediaColumns.MIME_TYPE,"audio/x-mpegurl");values.put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS);values.put(MediaStore.MediaColumns.IS_PENDING,1);
   ContentResolver resolver=getContentResolver();Uri dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);if(dest==null)throw new IOException();
   try{try(InputStream in=new FileInputStream(result);OutputStream out=resolver.openOutputStream(dest)){if(out==null)throw new IOException();byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);}values.clear();values.put(MediaStore.MediaColumns.IS_PENDING,0);if(resolver.update(dest,values,null,null)==0)throw new IOException();return name;}catch(Exception e){resolver.delete(dest,null,null);throw new IOException(e);}
@@ -64,7 +68,7 @@ public class MainActivity extends Activity {
  int probe(String link)throws InterruptedException{
   CountDownLatch latch=new CountDownLatch(1);pending=latch;java.util.concurrent.atomic.AtomicInteger outcome=new java.util.concurrent.atomic.AtomicInteger(1);
   main.post(()->{if(cancelled){latch.countDown();return;}try{
-   player=new ExoPlayer.Builder(this).build();player.setVolume(0);
+   if(player==null)player=new ExoPlayer.Builder(this).build();player.setVolume(0);
    final ExoPlayer current=player;
    Runnable check=new Runnable(){long started=0,lastAdvance=0,lastPosition=-1;public void run(){
     if(cancelled||latch.getCount()==0||player!=current){latch.countDown();return;}
@@ -73,10 +77,10 @@ public class MainActivity extends Activity {
     if(started!=0){if(current.isPlaying()&&pos>lastPosition){lastAdvance=now;lastPosition=pos;}if(now-lastAdvance>=3000){latch.countDown();return;}if(now-started>=10000&&current.isPlaying()&&now-lastAdvance<1000){outcome.set(0);latch.countDown();return;}}
     main.postDelayed(this,500);
    }};
-   current.addListener(new Player.Listener(){@Override public void onPlayerError(PlaybackException e){latch.countDown();}@Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)latch.countDown();}});
+   Player.Listener listener=new Player.Listener(){@Override public void onPlayerError(PlaybackException e){latch.countDown();}@Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)latch.countDown();}};current.addListener(listener);activeListener=listener;
    current.setMediaItem(MediaItem.fromUri(link));current.prepare();current.play();main.post(check);
   }catch(Exception e){latch.countDown();}});
-  latch.await(25,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){player.release();player=null;}}finally{released.countDown();}});released.await();pending=null;return answer;
+  latch.await(25,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){if(activeListener!=null)player.removeListener(activeListener);activeListener=null;player.stop();player.clearMediaItems();}}finally{released.countDown();}});released.await();pending=null;return answer;
  }
  @Override protected void onDestroy(){cancelled=true;if(pending!=null)pending.countDown();super.onDestroy();}
 }
