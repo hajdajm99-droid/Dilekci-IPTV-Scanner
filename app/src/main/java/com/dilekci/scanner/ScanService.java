@@ -47,6 +47,7 @@ public class ScanService extends Service {
  static volatile android.graphics.Bitmap previewFrame;
  static int clamp(int x){return Math.max(0,Math.min(255,x));}
  long previewTime;
+ private final int[] previewColors = new int[160*90];
  void notifyProgress(String message){NotificationManager nm=getSystemService(NotificationManager.class); Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this); nm.notify(101,b.setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("IPTV Scanner V10").setContentText(message.split("\n")[0]+" "+total+" / "+channelCount).setOngoing(true).build());}
  InputStream open(String address,Uri file)throws Exception{if(file!=null)return getContentResolver().openInputStream(file);URL u=new URL(address);if(!u.getProtocol().equals("http")&&!u.getProtocol().equals("https"))throw new IOException();HttpURLConnection c=(HttpURLConnection)u.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(15000);int code=c.getResponseCode();if(code<200||code>=300){c.disconnect();throw new IOException("HTTP "+code);}return new FilterInputStream(c.getInputStream()){@Override public void close()throws IOException{try{super.close();}finally{c.disconnect();}}};}
 
@@ -146,15 +147,18 @@ public class ScanService extends Service {
      if(im==null||r!=reader)return;
      android.media.Image.Plane[] planes=im.getPlanes();
      java.nio.ByteBuffer y=planes[0].getBuffer(),u=planes[1].getBuffer(),v=planes[2].getBuffer();
+     final int yr=planes[0].getRowStride(), yp=planes[0].getPixelStride();
+     final int ur=planes[1].getRowStride(), up=planes[1].getPixelStride();
+     final int vr=planes[2].getRowStride(), vp=planes[2].getPixelStride();
      int lit=0;
-     for(int yy=0;yy<180;yy+=10)for(int xx=0;xx<320;xx+=10){int i=yy*planes[0].getRowStride()+xx*planes[0].getPixelStride();if(i<y.limit()&&(y.get(i)&255)>32)lit++;}
+     for(int yy=0;yy<180;yy+=10)for(int xx=0;xx<320;xx+=10){int i=yy*yr+xx*yp;if(i<y.limit()&&(y.get(i)&255)>32)lit++;}
      frameBright=lit>=12;frameTime=SystemClock.elapsedRealtime();
-     if(frameTime-previewTime>=500){previewTime=frameTime;int[] colors=new int[160*90];
+     if(frameTime-previewTime>=500){previewTime=frameTime;int[] colors=previewColors;
       for(int yy=0;yy<90;yy++)for(int xx=0;xx<160;xx++){
-       int yi=yy*2*planes[0].getRowStride()+xx*2*planes[0].getPixelStride();
-       int ui=yy*planes[1].getRowStride()+xx*planes[1].getPixelStride();
-       int vi=yy*planes[2].getRowStride()+xx*planes[2].getPixelStride();
-       if(yi>=y.limit()||ui>=u.limit()||vi>=v.limit())continue;
+       int yi=yy*2*yr+xx*2*yp;
+       int ui=yy*ur+xx*up;
+       int vi=yy*vr+xx*vp;
+       if(yi>=y.limit()||ui>=u.limit()||vi>=v.limit()){colors[yy*160+xx]=0;continue;}
        int c=Math.max(0,(y.get(yi)&255)-16),d=(u.get(ui)&255)-128,e=(v.get(vi)&255)-128;
        colors[yy*160+xx]=android.graphics.Color.rgb(clamp((298*c+409*e+128)>>8),clamp((298*c-100*d-208*e+128)>>8),clamp((298*c+516*d+128)>>8));
       }previewFrame=android.graphics.Bitmap.createBitmap(colors,160,90,android.graphics.Bitmap.Config.ARGB_8888);
