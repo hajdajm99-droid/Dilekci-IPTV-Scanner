@@ -15,6 +15,8 @@
         android:required="false" />
 
     <application
+        android:icon="@drawable/dilekci_logo"
+        android:roundIcon="@drawable/dilekci_logo"
         android:label="DİLEKÇİ IPTV SCANNER PRO"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
