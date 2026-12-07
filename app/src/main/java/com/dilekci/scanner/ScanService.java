@@ -44,7 +44,8 @@ public class ScanService extends Service {
  volatile boolean cancelled; long lastReport; File result; int total,fail,channelCount,duplicates,stalls,unopened,black;
  Handler main=new Handler(Looper.getMainLooper()); ExoPlayer player; volatile CountDownLatch pending; Player.Listener activeListener;
  android.media.ImageReader reader; boolean frameBright; long frameTime;
- static android.graphics.Bitmap previewFrame;
+ static volatile android.graphics.Bitmap previewFrame;
+ static int clamp(int x){return Math.max(0,Math.min(255,x));}
  long previewTime;
  void notifyProgress(String message){NotificationManager nm=getSystemService(NotificationManager.class); Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this); nm.notify(101,b.setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("IPTV Scanner V10").setContentText(message.split("\n")[0]+" "+total+" / "+channelCount).setOngoing(true).build());}
  InputStream open(String address,Uri file)throws Exception{if(file!=null)return getContentResolver().openInputStream(file);URL u=new URL(address);if(!u.getProtocol().equals("http")&&!u.getProtocol().equals("https"))throw new IOException();HttpURLConnection c=(HttpURLConnection)u.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(15000);int code=c.getResponseCode();if(code<200||code>=300){c.disconnect();throw new IOException("HTTP "+code);}return new FilterInputStream(c.getInputStream()){@Override public void close()throws IOException{try{super.close();}finally{c.disconnect();}}};}
@@ -137,18 +138,40 @@ public class ScanService extends Service {
   CountDownLatch latch=new CountDownLatch(1);pending=latch;java.util.concurrent.atomic.AtomicInteger outcome=new java.util.concurrent.atomic.AtomicInteger(1);
   main.post(()->{if(cancelled){latch.countDown();return;}try{
    if(player==null)player=new ExoPlayer.Builder(this).build();player.setVolume(0);
-   final ExoPlayer current=player; if(reader==null){reader=android.media.ImageReader.newInstance(320,180,android.graphics.PixelFormat.RGBA_8888,3); reader.setOnImageAvailableListener(r->{try(android.media.Image im=r.acquireLatestImage()){if(im==null)return; android.media.Image.Plane pl=im.getPlanes()[0]; java.nio.ByteBuffer b=pl.getBuffer(); int lit=0; for(int y=0;y<180;y+=10)for(int x=0;x<320;x+=10){int i=y*pl.getRowStride()+x*pl.getPixelStride(); if(i+2<b.limit()&&Math.max(b.get(i)&255,Math.max(b.get(i+1)&255,b.get(i+2)&255))>24)lit++;} frameBright=lit>=12; frameTime=SystemClock.elapsedRealtime();
- if(frameTime-previewTime>=500){previewTime=frameTime; int[] colors=new int[160*90]; for(int yy=0;yy<90;yy++)for(int xx=0;xx<160;xx++){int off=yy*2*pl.getRowStride()+xx*2*pl.getPixelStride(); if(off+2<b.limit())colors[yy*160+xx]=android.graphics.Color.rgb(b.get(off)&255,b.get(off+1)&255,b.get(off+2)&255);} previewFrame=android.graphics.Bitmap.createBitmap(colors,160,90,android.graphics.Bitmap.Config.ARGB_8888); }}catch(RuntimeException ignored){}},main);} frameTime=0; frameBright=false; previewFrame=null; previewTime=0; current.setVideoSurface(reader.getSurface()); final boolean[] rendered={false};
-   Runnable check=new Runnable(){long started=0,lastAdvance=0,lastPosition=-1,lastSample=0; int bright=0;public void run(){
+   final ExoPlayer current=player;
+   if(reader!=null){reader.close();reader=null;}
+   reader=android.media.ImageReader.newInstance(320,180,android.graphics.ImageFormat.YUV_420_888,3);
+   reader.setOnImageAvailableListener(r->{
+    try(android.media.Image im=r.acquireLatestImage()){
+     if(im==null||r!=reader)return;
+     android.media.Image.Plane[] planes=im.getPlanes();
+     java.nio.ByteBuffer y=planes[0].getBuffer(),u=planes[1].getBuffer(),v=planes[2].getBuffer();
+     int lit=0;
+     for(int yy=0;yy<180;yy+=10)for(int xx=0;xx<320;xx+=10){int i=yy*planes[0].getRowStride()+xx*planes[0].getPixelStride();if(i<y.limit()&&(y.get(i)&255)>32)lit++;}
+     frameBright=lit>=12;frameTime=SystemClock.elapsedRealtime();
+     if(frameTime-previewTime>=500){previewTime=frameTime;int[] colors=new int[160*90];
+      for(int yy=0;yy<90;yy++)for(int xx=0;xx<160;xx++){
+       int yi=yy*2*planes[0].getRowStride()+xx*2*planes[0].getPixelStride();
+       int ui=yy*planes[1].getRowStride()+xx*planes[1].getPixelStride();
+       int vi=yy*planes[2].getRowStride()+xx*planes[2].getPixelStride();
+       if(yi>=y.limit()||ui>=u.limit()||vi>=v.limit())continue;
+       int c=Math.max(0,(y.get(yi)&255)-16),d=(u.get(ui)&255)-128,e=(v.get(vi)&255)-128;
+       colors[yy*160+xx]=android.graphics.Color.rgb(clamp((298*c+409*e+128)>>8),clamp((298*c-100*d-208*e+128)>>8),clamp((298*c+516*d+128)>>8));
+      }previewFrame=android.graphics.Bitmap.createBitmap(colors,160,90,android.graphics.Bitmap.Config.ARGB_8888);
+     }
+    }catch(RuntimeException ex){android.util.Log.w("DilekciScan","Preview frame error",ex);}
+   },main);
+   frameTime=0;frameBright=false;previewFrame=null;previewTime=0;current.setVideoSurface(reader.getSurface());final boolean[] rendered={false};
+Runnable check=new Runnable(){long started=0,lastAdvance=0,lastPosition=-1,lastSample=0; int bright=0;public void run(){
     if(cancelled||latch.getCount()==0||player!=current){latch.countDown();return;}
     long now=SystemClock.elapsedRealtime();long pos=current.getCurrentPosition();
     if(started==0&&current.isPlaying()){started=now;lastAdvance=now;lastPosition=pos;outcome.set(2);}
-    if(started!=0){if(rendered[0]&&now-lastSample>=1000){lastSample=now;if(frameBright&&frameTime>0&&now-frameTime<1500)bright++;}if(current.isPlaying()&&pos>lastPosition){lastAdvance=now;lastPosition=pos;}if(now-lastAdvance>=3000){latch.countDown();return;}if(now-started>=10000&&current.isPlaying()&&now-lastAdvance<1000){outcome.set(bright>=2?0:4);latch.countDown();return;}}
+    if(started!=0){if(now-lastSample>=1000){lastSample=now;if(frameBright&&frameTime>0&&now-frameTime<1500)bright++;}if(current.isPlaying()&&pos>lastPosition){lastAdvance=now;lastPosition=pos;}if(now-lastAdvance>=3000){latch.countDown();return;}if(now-started>=10000&&current.isPlaying()&&now-lastAdvance<1000){outcome.set(bright>=2?0:4);latch.countDown();return;}}
     main.postDelayed(this,250);
    }};
-   Player.Listener listener=new Player.Listener(){@Override public void onRenderedFirstFrame(){rendered[0]=true;}@Override public void onPlayerError(PlaybackException e){latch.countDown();}@Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)latch.countDown();}};current.addListener(listener);activeListener=listener;
+   Player.Listener listener=new Player.Listener(){@Override public void onRenderedFirstFrame(){rendered[0]=true;}@Override public void onPlayerError(PlaybackException e){android.util.Log.w("DilekciScan","Playback error: "+e.errorCode);latch.countDown();}@Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)latch.countDown();}};current.addListener(listener);activeListener=listener;
    current.setMediaItem(MediaItem.fromUri(link));current.prepare();current.play();main.post(check);
-  }catch(Exception e){latch.countDown();}});
+  }catch(Exception e){android.util.Log.w("DilekciScan","Probe error",e);latch.countDown();}});
   latch.await(25,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){if(activeListener!=null)player.removeListener(activeListener);activeListener=null;player.stop();player.clearMediaItems();player.clearVideoSurface();}}finally{released.countDown();}});if(!released.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Player cleanup timeout");pending=null;return answer;
  }
     @Override public void onDestroy() {
