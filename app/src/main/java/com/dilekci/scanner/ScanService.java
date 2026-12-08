@@ -136,15 +136,22 @@ public class ScanService extends Service {
  void report(String label){String s=label+"\nToplam kanal: "+channelCount+"\nTaranan: "+total+"\nBaşarılı: "+ok+"\nBaşarısız: "+fail+"\nAçılmayan: "+unopened+"\nTekrar eden: "+duplicates+"\nSiyah ekran / görüntü yok: "+black+"\nTakılan: "+stalls+"\nKalan: "+Math.max(0,channelCount-total);latest=s; main.post(()->{if(busy)notifyProgress(s);});}
  // 0: başarılı, 1: açılmadı, 2: takıldı, 3: tekrar
  int probe(String link)throws InterruptedException{
+  int first=probeOnce(link);
+  if(cancelled||first==0)return first;
+  return probeOnce(link);
+ }
+ int probeOnce(String link)throws InterruptedException{
   CountDownLatch latch=new CountDownLatch(1);pending=latch;java.util.concurrent.atomic.AtomicInteger outcome=new java.util.concurrent.atomic.AtomicInteger(1);
   main.post(()->{if(cancelled){latch.countDown();return;}try{
    if(player==null)player=new ExoPlayer.Builder(this).build();player.setVolume(0);
    final ExoPlayer current=player;
    if(reader!=null){reader.close();reader=null;}
    reader=android.media.ImageReader.newInstance(320,180,android.graphics.ImageFormat.YUV_420_888,3);
+   final int[] previous=new int[576];
+   final long[] evidence={0,0,0}; // last sample, last movement, sample count
    reader.setOnImageAvailableListener(r->{
     try(android.media.Image im=r.acquireLatestImage()){
-     if(im==null||r!=reader)return;
+     if(im==null||r!=reader||latch.getCount()==0)return;
      android.media.Image.Plane[] planes=im.getPlanes();
      java.nio.ByteBuffer y=planes[0].getBuffer(),u=planes[1].getBuffer(),v=planes[2].getBuffer();
      final int yr=planes[0].getRowStride(), yp=planes[0].getPixelStride();
@@ -153,6 +160,16 @@ public class ScanService extends Service {
      int lit=0;
      for(int yy=0;yy<180;yy+=10)for(int xx=0;xx<320;xx+=10){int i=yy*yr+xx*yp;if(i<y.limit()&&(y.get(i)&255)>32)lit++;}
      frameBright=lit>=12;frameTime=SystemClock.elapsedRealtime();
+     if(frameTime-evidence[0]>=500){
+      int changed=0,index=0;
+      for(int yy=0;yy<180;yy+=10)for(int xx=0;xx<320;xx+=10){
+       int i=yy*yr+xx*yp;int value=i<y.limit()?(y.get(i)&255):0;
+       if(evidence[2]>0&&Math.abs(value-previous[index])>=8)changed++;
+       previous[index++]=value;
+      }
+      if(frameBright&&changed>=12)evidence[1]=frameTime;
+      evidence[0]=frameTime;evidence[2]++;
+     }
      if(frameTime-previewTime>=500){previewTime=frameTime;int[] colors=previewColors;
       for(int yy=0;yy<90;yy++)for(int xx=0;xx<160;xx++){
        int yi=yy*2*yr+xx*2*yp;
@@ -166,17 +183,33 @@ public class ScanService extends Service {
     }catch(RuntimeException ex){android.util.Log.w("DilekciScan","Preview frame error",ex);}
    },main);
    frameTime=0;frameBright=false;previewFrame=null;previewTime=0;current.setVideoSurface(reader.getSurface());final boolean[] rendered={false};
-Runnable check=new Runnable(){long started=0,lastAdvance=0,lastPosition=-1,lastSample=0; int bright=0;public void run(){
-    if(cancelled||latch.getCount()==0||player!=current){latch.countDown();return;}
-    long now=SystemClock.elapsedRealtime();long pos=current.getCurrentPosition();
-    if(started==0&&current.isPlaying()){started=now;lastAdvance=now;lastPosition=pos;outcome.set(2);}
-    if(started!=0){if(now-lastSample>=1000){lastSample=now;if(frameBright&&frameTime>0&&now-frameTime<1500)bright++;}if(current.isPlaying()&&pos>lastPosition){lastAdvance=now;lastPosition=pos;}if(now-lastAdvance>=3000){latch.countDown();return;}if(now-started>=10000&&current.isPlaying()&&now-lastAdvance<1000){outcome.set(bright>=2?0:4);latch.countDown();return;}}
-    main.postDelayed(this,250);
-   }};
+   Runnable check=new Runnable(){
+    long started=0,lastAdvance=0,lastPosition=-1,lastSample=0,goodSince=0;
+    int samples=0,bright=0;
+    public void run(){
+     if(cancelled||latch.getCount()==0||player!=current){latch.countDown();return;}
+     long now=SystemClock.elapsedRealtime(),pos=current.getCurrentPosition();
+     if(started==0&&current.isPlaying()){started=now;lastAdvance=now;lastPosition=pos;outcome.set(2);}
+     if(started!=0){
+      if(current.isPlaying()&&pos>lastPosition){lastAdvance=now;lastPosition=pos;}
+      if(now-lastAdvance>=3000){outcome.set(2);latch.countDown();return;}
+      boolean fresh=rendered[0]&&frameTime>0&&now-frameTime<1500;
+      boolean moving=evidence[1]>0&&now-evidence[1]<4000;
+      boolean healthy=current.isPlaying()&&now-lastAdvance<1000&&fresh&&frameBright&&moving;
+      if(!healthy){goodSince=0;samples=0;bright=0;lastSample=0;outcome.set(!fresh||!frameBright?4:2);}
+      else{
+       if(goodSince==0)goodSince=now;
+       if(now-lastSample>=1000){lastSample=now;samples++;bright++;}
+       if(now-goodSince>=15000&&samples>=15&&bright==samples){outcome.set(0);latch.countDown();return;}
+      }
+     }
+     main.postDelayed(this,250);
+    }
+   };
    Player.Listener listener=new Player.Listener(){@Override public void onRenderedFirstFrame(){rendered[0]=true;}@Override public void onPlayerError(PlaybackException e){android.util.Log.w("DilekciScan","Playback error: "+e.errorCode);latch.countDown();}@Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)latch.countDown();}};current.addListener(listener);activeListener=listener;
    current.setMediaItem(MediaItem.fromUri(link));current.prepare();current.play();main.post(check);
   }catch(Exception e){android.util.Log.w("DilekciScan","Probe error",e);latch.countDown();}});
-  latch.await(25,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){if(activeListener!=null)player.removeListener(activeListener);activeListener=null;player.stop();player.clearMediaItems();player.clearVideoSurface();}}finally{released.countDown();}});if(!released.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Player cleanup timeout");pending=null;return answer;
+  latch.await(40,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){if(activeListener!=null)player.removeListener(activeListener);activeListener=null;player.stop();player.clearMediaItems();player.clearVideoSurface();}if(reader!=null){reader.close();reader=null;}}finally{released.countDown();}});if(!released.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Player cleanup timeout");pending=null;return answer;
  }
     @Override public void onDestroy() {
         cancelled=true; if(pending!=null)pending.countDown();
