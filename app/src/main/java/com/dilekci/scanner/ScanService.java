@@ -164,10 +164,10 @@ public class ScanService extends Service {
       int changed=0,index=0;
       for(int yy=0;yy<180;yy+=10)for(int xx=0;xx<320;xx+=10){
        int i=yy*yr+xx*yp;int value=i<y.limit()?(y.get(i)&255):0;
-       if(evidence[2]>0&&Math.abs(value-previous[index])>=8)changed++;
+       if(evidence[2]>0&&Math.abs(value-previous[index])>=6)changed++;
        previous[index++]=value;
       }
-      if(frameBright&&changed>=12)evidence[1]=frameTime;
+      if(frameBright&&changed>=6)evidence[1]=frameTime;
       evidence[0]=frameTime;evidence[2]++;
      }
      if(frameTime-previewTime>=500){previewTime=frameTime;int[] colors=previewColors;
@@ -184,25 +184,29 @@ public class ScanService extends Service {
    },main);
    frameTime=0;frameBright=false;previewFrame=null;previewTime=0;current.setVideoSurface(reader.getSurface());final boolean[] rendered={false};
    Runnable check=new Runnable(){
-    long started=0,lastAdvance=0,lastPosition=-1,lastSample=0,goodSince=0;
-    int samples=0,bright=0;
+    long started=0,lastAdvance=0,lastPosition=-1,lastSample=0,initialPosition=0;
+    int samples=0,bright=0,playing=0,motion=0;
+    long lastMotion=0;
     public void run(){
      if(cancelled||latch.getCount()==0||player!=current){latch.countDown();return;}
      long now=SystemClock.elapsedRealtime(),pos=current.getCurrentPosition();
-     if(started==0&&current.isPlaying()){started=now;lastAdvance=now;lastPosition=pos;outcome.set(2);}
+     boolean fresh=frameTime>0&&now-frameTime<2000;
+     if(started==0&&fresh&&current.isPlaying()){started=now;lastAdvance=now;lastPosition=pos;initialPosition=pos;outcome.set(2);}
      if(started!=0){
-      if(current.isPlaying()&&pos>lastPosition){lastAdvance=now;lastPosition=pos;}
-      if(now-lastAdvance>=3000){outcome.set(2);latch.countDown();return;}
-      boolean fresh=rendered[0]&&frameTime>0&&now-frameTime<1500;
-      boolean moving=evidence[1]>0&&now-evidence[1]<4000;
-      boolean healthy=current.isPlaying()&&now-lastAdvance<1000&&fresh&&frameBright&&moving;
-      if(!healthy){goodSince=0;samples=0;bright=0;lastSample=0;outcome.set(!fresh||!frameBright?4:2);}
-      else{
-       if(goodSince==0)goodSince=now;
-       if(now-lastSample>=1000){lastSample=now;samples++;bright++;}
-       if(now-goodSince>=15000&&samples>=15&&bright==samples){outcome.set(0);latch.countDown();return;}
+      if(current.isPlaying()&&pos>lastPosition)lastAdvance=now;
+      lastPosition=pos;
+      if(now-lastAdvance>=5000){outcome.set(2);latch.countDown();return;}
+      if(now-lastSample>=1000){
+       lastSample=now;samples++;
+       if(fresh&&frameBright)bright++;
+       if(current.isPlaying()&&now-lastAdvance<2000)playing++;
+       if(evidence[1]>lastMotion){motion++;lastMotion=evidence[1];}
       }
-     }
+      if(now-started>=15000&&samples>=15){
+       if(bright*100>=samples*70&&playing*100>=samples*80&&motion>=2&&fresh&&current.isPlaying()&&now-lastAdvance<2000&&pos-initialPosition>=10000){outcome.set(0);latch.countDown();return;}
+       outcome.set(bright*100<samples*70?4:2);
+      }
+     }else if(current.isPlaying()){outcome.set(4);}
      main.postDelayed(this,250);
     }
    };
