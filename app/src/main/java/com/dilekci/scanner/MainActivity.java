@@ -70,10 +70,12 @@ public class MainActivity extends Activity {
   }return null;
  }
  boolean matchesCountry(String meta,String code){
-  java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|\\s)(?:tvg-country|country)=\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
-  while(m.find())for(String part:m.group(1).split("[,;|]"))if(code.equals(countryCode(part.trim())))return true;
-  // Fall back to the country suffix of the catalog channel identifier.
-  java.util.regex.Matcher id=java.util.regex.Pattern.compile("(?:^|\\s)tvg-id=\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
+  java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|\\s)(?:tvg-country|country|country-code|tvg-country-code|group-title)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s,]+))",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
+  while(m.find()){
+   String value=m.group(1)!=null?m.group(1):m.group(2)!=null?m.group(2):m.group(3);
+   for(String part:value.split("[,;|/»>]+"))if(code.equals(countryCode(part.trim())))return true;
+  }
+  java.util.regex.Matcher id=java.util.regex.Pattern.compile("(?:^|\\s)tvg-id\\s*=\\s*\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
   if(id.find()){
    String value=id.group(1); int dot=value.lastIndexOf('.');
    if(dot>=0 && code.equalsIgnoreCase(value.substring(dot+1)))return true;
@@ -84,7 +86,7 @@ public class MainActivity extends Activity {
   if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
   discovering=true;controls(false);stop.setEnabled(false);status.setText("Ülke listesi alınıyor...");
   new Thread(()->{
-   File output=null;HttpURLConnection connection=null;int count=0;
+   File output=null;HttpURLConnection connection=null;int count=0, total=0;
    try{
     URL base=new URL("https://broadcastatlas.com/official.m3u");
     connection=(HttpURLConnection)base.openConnection();connection.setConnectTimeout(15000);connection.setReadTimeout(15000);
@@ -93,10 +95,10 @@ public class MainActivity extends Activity {
     try(BufferedReader reader=new BufferedReader(new InputStreamReader(connection.getInputStream(),StandardCharsets.UTF_8));BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(output),StandardCharsets.UTF_8))){
      writer.write("#EXTM3U\n");String line,meta=null;long size=0;
      while((line=reader.readLine())!=null){size+=line.length()+1;if(size>20000000)throw new IOException("Katalog boyut sınırı");line=line.trim();if(line.startsWith("#EXTINF:")){meta=line;continue;}if(line.isEmpty()||line.startsWith("#"))continue;
-      if(meta!=null&&matchesCountry(meta,code)){URL link=new URL(base,line);if(link.getProtocol().equals("https")||link.getProtocol().equals("http")){writer.write(meta+"\n"+link+"\n");count++;}}meta=null;
+      if(meta!=null)total++; if(meta!=null&&matchesCountry(meta,code)){URL link=new URL(base,line);if(link.getProtocol().equals("https")||link.getProtocol().equals("http")){writer.write(meta+"\n"+link+"\n");count++;}}meta=null;
      }
     }
-    if(count==0)throw new IOException("Ülkeye ait doğrulanabilir ülke etiketi bulunamadı");
+    if(count==0)throw new IOException("Katalogda "+total+" kanal okundu; "+code+" için ülke bilgisi bulunamadı");
     final File ready=output;main.post(()->{discovering=false;if(isFinishing()||isDestroyed()){ready.delete();return;}begin(null,Uri.fromFile(ready));});
    }catch(Exception e){if(output!=null)output.delete();final String message=e.getMessage();main.post(()->{discovering=false;controls(false);status.setText("Ülke araması: "+message);});}finally{if(connection!=null)connection.disconnect();}
   }).start();
