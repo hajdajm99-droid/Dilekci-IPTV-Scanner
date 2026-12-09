@@ -72,6 +72,12 @@ public class MainActivity extends Activity {
  boolean matchesCountry(String meta,String code){
   java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|\\s)(?:tvg-country|country)=\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
   while(m.find())for(String part:m.group(1).split("[,;|]"))if(code.equals(countryCode(part.trim())))return true;
+  // Fall back to the country suffix of the catalog channel identifier.
+  java.util.regex.Matcher id=java.util.regex.Pattern.compile("(?:^|\\s)tvg-id=\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
+  if(id.find()){
+   String value=id.group(1); int dot=value.lastIndexOf('.');
+   if(dot>=0 && code.equalsIgnoreCase(value.substring(dot+1)))return true;
+  }
   return false;
  }
  void discoverCountry(String code){
