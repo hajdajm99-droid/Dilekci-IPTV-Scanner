@@ -50,10 +50,10 @@ public class MainActivity extends Activity {
  void discoveryDialog(){
   if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
   EditText command=new EditText(this);command.setSingleLine(true);command.setText("Bana M3U bul");
-  new AlertDialog.Builder(this).setTitle("M3U arama komutu").setMessage("Bana M3U bul veya Bana Türkiye M3U listesi bul yazın.").setView(command).setNegativeButton("İptal",null).setPositiveButton("Ara ve tara",(d,w)->{
+  new AlertDialog.Builder(this).setTitle("M3U arama komutu").setMessage("Bana dünya geneli M3U listesi bul veya Bana Türkiye M3U listesi bul yazın.").setView(command).setNegativeButton("İptal",null).setPositiveButton("Ara ve tara",(d,w)->{
    String q=command.getText().toString().trim().replaceAll("\\s+"," ").toLowerCase(new java.util.Locale("tr","TR"));
    String scope;
-   if(q.equals("bana m3u bul")||q.equals("bana m3u listesi bul"))scope="Dünya geneli";
+   if(q.equals("bana m3u bul")||q.equals("bana m3u listesi bul")||q.equals("bana dünyadan m3u listesi bul")||q.equals("bana dünya geneli m3u listesi bul")||q.equals("bana dünya genelinde m3u listesi bul")||q.equals("bana tüm dünyadan m3u listesi bul")||q.equals("bana dünya çapında m3u listesi bul"))scope="Dünya geneli";
    else if(q.startsWith("bana ")&&q.endsWith(" m3u listesi bul")&&q.length()>"bana  m3u listesi bul".length())scope=q.substring(5,q.length()-" m3u listesi bul".length()).trim();
    else {new AlertDialog.Builder(this).setMessage("Komut tanınmadı.").setPositiveButton("Tamam",null).show();return;}
    final String country=scope.equals("Dünya geneli")?"":countryCode(scope);
