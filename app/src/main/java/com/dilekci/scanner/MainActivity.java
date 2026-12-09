@@ -4,12 +4,12 @@ import androidx.media3.common.*; import androidx.media3.exoplayer.ExoPlayer;
 import java.util.HashSet; import java.util.ArrayList; import java.util.Collections; import java.util.List; import android.provider.MediaStore; import java.io.*; import java.net.*; import java.nio.charset.StandardCharsets; import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
- EditText url,user,pass; TextView status; Button autoSearch,start,local,xt,save,stop,addUrl,addXt,addFiles,merge,clear; TextView sourcesLabel; final ArrayList<Source> sources=new ArrayList<>(); static class Source { final String address; final Uri file; final int kind; Source(String a,Uri f){this(a,f,f!=null?0:1);} Source(String a,Uri f,int k){address=a;file=f;kind=k;} }
+ EditText url,user,pass; TextView status; Button discovery,autoSearch,start,local,xt,save,stop,addUrl,addXt,addFiles,merge,clear; TextView sourcesLabel; final ArrayList<Source> sources=new ArrayList<>(); static class Source { final String address; final Uri file; final int kind; Source(String a,Uri f){this(a,f,f!=null?0:1);} Source(String a,Uri f,int k){address=a;file=f;kind=k;} }
  ImageView preview; android.graphics.Bitmap displayedFrame; ProgressBar progress; TextView percent;
- Handler main=new Handler(Looper.getMainLooper()); File result; boolean saving; String shown="";
+ Handler main=new Handler(Looper.getMainLooper()); File result; boolean saving, discovering; String shown="";
  final Runnable refresh=new Runnable(){public void run(){boolean running=ScanService.busy||ScanService.queued!=null; String latest=ScanService.latest; if(!latest.equals(shown)){status.setText(latest);updateProgress(latest);shown=latest;} if(displayedFrame!=ScanService.previewFrame){displayedFrame=ScanService.previewFrame;preview.setImageBitmap(displayedFrame);} controls(running);main.postDelayed(this,500);}};
 
- @Override public void onCreate(Bundle b){super.onCreate(b); ScrollView scroll=new ScrollView(this); LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,24,24,24); scroll.addView(l); LinearLayout root=new LinearLayout(this);root.setOrientation(1);setContentView(root); preview=new ImageView(this);preview.setBackgroundColor(android.graphics.Color.BLACK);preview.setScaleType(ImageView.ScaleType.FIT_CENTER); TextView title=new TextView(this); title.setText("DİLEKÇİ IPTV SCANNER PRO V10"); title.setTextSize(24); l.addView(title); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); url=field(l,"HTTP / HTTPS M3U adresi veya Xtream sunucusu"); user=field(l,"Xtream kullanıcı adı"); pass=field(l,"Xtream parola"); pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); start=button(l,"URL tara",()->begin(url.getText().toString().trim(),null)); autoSearch=button(l,"OTOMATİK M3U BUL VE TARA",()->automaticSources()); xt=button(l,"Xtream Codes tara",()->startXtream()); local=button(l,"Dosyadan M3U / M3U8 / RAR seç",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);}); addUrl=button(l,"URL listeye ekle",()->{String a=url.getText().toString().trim();if(a.startsWith("http://")||a.startsWith("https://"))addSource(new Source(a,null));else status.setText("Geçerli URL girin");}); addXt=button(l,"Xtream listeye ekle",()->startXtream(true)); addFiles=button(l,"M3U / RAR dosyaları ekle",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,3);}); sourcesLabel=new TextView(this);updateSourcesLabel();l.addView(sourcesLabel); merge=button(l,"Listeleri birleştir ve tara",()->{if(sources.isEmpty())status.setText("Önce liste ekleyin");else beginSources(new ArrayList<>(sources));}); clear=button(l,"Eklenen listeleri temizle",()->{sources.clear();updateSourcesLabel();}); stop=button(l,"Taramayı durdur",()->{Intent i=new Intent(this,ScanService.class);i.setAction("STOP");startService(i);}); save=button(l,"Başarılı kanalları M3U kaydet",()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("audio/x-mpegurl");i.putExtra(Intent.EXTRA_TITLE,"basarili_kanallar.m3u");startActivityForResult(i,2);}); save.setEnabled(false);stop.setEnabled(false);status=new TextView(this);status.setTextSize(20);status.setText("Yalnızca erişim izniniz olan yayınları tarayın.");addDashboard(l); result=new File(getCacheDir(),"successful.m3u"); }
+ @Override public void onCreate(Bundle b){super.onCreate(b); ScrollView scroll=new ScrollView(this); LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,24,24,24); scroll.addView(l); LinearLayout root=new LinearLayout(this);root.setOrientation(1);setContentView(root); preview=new ImageView(this);preview.setBackgroundColor(android.graphics.Color.BLACK);preview.setScaleType(ImageView.ScaleType.FIT_CENTER); TextView title=new TextView(this); title.setText("DİLEKÇİ IPTV SCANNER PRO V10"); title.setTextSize(24); l.addView(title); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); url=field(l,"HTTP / HTTPS M3U adresi veya Xtream sunucusu"); user=field(l,"Xtream kullanıcı adı"); pass=field(l,"Xtream parola"); pass.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD); start=button(l,"URL tara",()->begin(url.getText().toString().trim(),null)); autoSearch=button(l,"OTOMATİK M3U BUL VE TARA",()->automaticSources()); discovery=button(l,"BANA M3U BUL",()->discoveryDialog()); xt=button(l,"Xtream Codes tara",()->startXtream()); local=button(l,"Dosyadan M3U / M3U8 / RAR seç",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,1);}); addUrl=button(l,"URL listeye ekle",()->{String a=url.getText().toString().trim();if(a.startsWith("http://")||a.startsWith("https://"))addSource(new Source(a,null));else status.setText("Geçerli URL girin");}); addXt=button(l,"Xtream listeye ekle",()->startXtream(true)); addFiles=button(l,"M3U / RAR dosyaları ekle",()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(i,3);}); sourcesLabel=new TextView(this);updateSourcesLabel();l.addView(sourcesLabel); merge=button(l,"Listeleri birleştir ve tara",()->{if(sources.isEmpty())status.setText("Önce liste ekleyin");else beginSources(new ArrayList<>(sources));}); clear=button(l,"Eklenen listeleri temizle",()->{sources.clear();updateSourcesLabel();}); stop=button(l,"Taramayı durdur",()->{Intent i=new Intent(this,ScanService.class);i.setAction("STOP");startService(i);}); save=button(l,"Başarılı kanalları M3U kaydet",()->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("audio/x-mpegurl");i.putExtra(Intent.EXTRA_TITLE,"basarili_kanallar.m3u");startActivityForResult(i,2);}); save.setEnabled(false);stop.setEnabled(false);status=new TextView(this);status.setTextSize(20);status.setText("Yalnızca erişim izniniz olan yayınları tarayın.");addDashboard(l); result=new File(getCacheDir(),"successful.m3u"); }
  int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
  void addDashboard(LinearLayout parent){
   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.TOP);
@@ -44,11 +44,59 @@ public class MainActivity extends Activity {
   }catch(Exception e){status.setText("Geçersiz sunucu adresi. http:// veya https:// ile başlayın.");}
  }
  EditText field(LinearLayout l,String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);l.addView(e);return e;} Button button(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setOnClickListener(v->r.run());l.addView(b);return b;}
- void controls(boolean running){running=running||saving;autoSearch.setEnabled(!running);start.setEnabled(!running);xt.setEnabled(!running);local.setEnabled(!running);stop.setEnabled(running);addUrl.setEnabled(!running);addXt.setEnabled(!running);addFiles.setEnabled(!running);merge.setEnabled(!running);clear.setEnabled(!running);save.setEnabled(!running&&!saving&&ScanService.ok>0&&result.exists());}
+ void controls(boolean running){running=running||saving||discovering;autoSearch.setEnabled(!running);discovery.setEnabled(!running);start.setEnabled(!running);xt.setEnabled(!running);local.setEnabled(!running);stop.setEnabled(running&&!discovering);addUrl.setEnabled(!running);addXt.setEnabled(!running);addFiles.setEnabled(!running);merge.setEnabled(!running);clear.setEnabled(!running);save.setEnabled(!running&&!saving&&ScanService.ok>0&&result.exists());}
  @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(c!=RESULT_OK||d==null)return;if(r==1&&d.getData()!=null){retain(d.getData(),d.getFlags());begin(null,d.getData());}if(r==3){if(d.getClipData()!=null){for(int j=0;j<d.getClipData().getItemCount();j++){Uri f=d.getClipData().getItemAt(j).getUri();retain(f,d.getFlags());addSource(new Source(null,f));}}else if(d.getData()!=null){retain(d.getData(),d.getFlags());addSource(new Source(null,d.getData()));}}if(r==2){Uri dest=d.getData();if(dest==null||ScanService.busy||ScanService.queued!=null)return;saving=true;controls(true);new Thread(()->{try(InputStream in=new FileInputStream(result);OutputStream out=getContentResolver().openOutputStream(dest)){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);main.post(()->Toast.makeText(this,"Kaydedildi",Toast.LENGTH_LONG).show());}catch(Exception e){main.post(()->status.setText("Kaydetme başarısız"));}finally{main.post(()->{saving=false;controls(ScanService.busy||ScanService.queued!=null);});}}).start();}}
 
+ void discoveryDialog(){
+  if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
+  EditText command=new EditText(this);command.setSingleLine(true);command.setText("Bana M3U bul");
+  new AlertDialog.Builder(this).setTitle("M3U arama komutu").setMessage("Bana M3U bul veya Bana Türkiye M3U listesi bul yazın.").setView(command).setNegativeButton("İptal",null).setPositiveButton("Ara ve tara",(d,w)->{
+   String q=command.getText().toString().trim().replaceAll("\\s+"," ").toLowerCase(new java.util.Locale("tr","TR"));
+   String scope;
+   if(q.equals("bana m3u bul")||q.equals("bana m3u listesi bul"))scope="Dünya geneli";
+   else if(q.startsWith("bana ")&&q.endsWith(" m3u listesi bul")&&q.length()>"bana  m3u listesi bul".length())scope=q.substring(5,q.length()-" m3u listesi bul".length()).trim();
+   else {new AlertDialog.Builder(this).setMessage("Komut tanınmadı.").setPositiveButton("Tamam",null).show();return;}
+   final String country=scope.equals("Dünya geneli")?"":countryCode(scope);
+   if(country==null){Toast.makeText(this,"Ülke tanınmadı",Toast.LENGTH_LONG).show();return;}
+   new AlertDialog.Builder(this).setTitle("M3U arama: "+scope).setMessage("Broadcast Atlas kataloğu kullanılacak. Yalnızca erişim izniniz olan yayınları tarayın. Ülke bilgisi olmayan kanallar ülke aramasına alınmaz.").setNegativeButton("İptal",null).setPositiveButton("İzinli taramayı başlat",(dialog,which)->{if(country.isEmpty())begin("https://broadcastatlas.com/official.m3u",null);else discoverCountry(country);}).show();
+  }).show();
+ }
+ String normalizedCountry(String value){return java.text.Normalizer.normalize(value.toLowerCase(java.util.Locale.ROOT).replace('ı','i'),java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+","").trim();}
+ String countryCode(String value){
+  String key=normalizedCountry(value);
+  for(String code:java.util.Locale.getISOCountries()){
+   java.util.Locale loc=new java.util.Locale("",code);
+   if(key.equals(normalizedCountry(code))||key.equals(normalizedCountry(loc.getDisplayCountry(new java.util.Locale("tr","TR"))))||key.equals(normalizedCountry(loc.getDisplayCountry(java.util.Locale.ENGLISH))))return code;
+  }return null;
+ }
+ boolean matchesCountry(String meta,String code){
+  java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:^|\\s)(?:tvg-country|country)=\"([^\"]+)\"",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(meta);
+  while(m.find())for(String part:m.group(1).split("[,;|]"))if(code.equals(countryCode(part.trim())))return true;
+  return false;
+ }
+ void discoverCountry(String code){
+  if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
+  discovering=true;controls(false);stop.setEnabled(false);status.setText("Ülke listesi alınıyor...");
+  new Thread(()->{
+   File output=null;HttpURLConnection connection=null;int count=0;
+   try{
+    URL base=new URL("https://broadcastatlas.com/official.m3u");
+    connection=(HttpURLConnection)base.openConnection();connection.setConnectTimeout(15000);connection.setReadTimeout(15000);
+    if(connection.getResponseCode()!=200)throw new IOException("Katalog erişilemedi");
+    output=File.createTempFile("country_",".m3u",getCacheDir());
+    try(BufferedReader reader=new BufferedReader(new InputStreamReader(connection.getInputStream(),StandardCharsets.UTF_8));BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(output),StandardCharsets.UTF_8))){
+     writer.write("#EXTM3U\n");String line,meta=null;long size=0;
+     while((line=reader.readLine())!=null){size+=line.length()+1;if(size>20000000)throw new IOException("Katalog boyut sınırı");line=line.trim();if(line.startsWith("#EXTINF:")){meta=line;continue;}if(line.isEmpty()||line.startsWith("#"))continue;
+      if(meta!=null&&matchesCountry(meta,code)){URL link=new URL(base,line);if(link.getProtocol().equals("https")||link.getProtocol().equals("http")){writer.write(meta+"\n"+link+"\n");count++;}}meta=null;
+     }
+    }
+    if(count==0)throw new IOException("Ülkeye ait doğrulanabilir ülke etiketi bulunamadı");
+    final File ready=output;main.post(()->{discovering=false;if(isFinishing()||isDestroyed()){ready.delete();return;}begin(null,Uri.fromFile(ready));});
+   }catch(Exception e){if(output!=null)output.delete();final String message=e.getMessage();main.post(()->{discovering=false;controls(false);status.setText("Ülke araması: "+message);});}finally{if(connection!=null)connection.disconnect();}
+  }).start();
+ }
  void automaticSources(){
-  if(saving||ScanService.busy||ScanService.queued!=null)return;
+  if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
   EditText entry=new EditText(this);entry.setHint("https://.../liste.m3u");entry.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);entry.setMinLines(3);
   new AlertDialog.Builder(this).setTitle("İzinli M3U kaynakları").setMessage("Yayıncının izin verdiği liste adreslerini, her satıra bir adres olacak şekilde girin. Listeler internetten otomatik alınarak taranır.").setView(entry).setNegativeButton("İptal",null).setPositiveButton("Bul ve tara",(d,w)->{
    ArrayList<Source> found=new ArrayList<>();HashSet<String> seen=new HashSet<>();
@@ -62,7 +110,7 @@ public class MainActivity extends Activity {
  void retain(Uri uri,int flags){try{getContentResolver().takePersistableUriPermission(uri,flags & Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}}
  void begin(String address,Uri file){beginSources(Collections.singletonList(new Source(address,file)));}
  void beginSources(List<Source> inputs){
-  if(saving||ScanService.busy||ScanService.queued!=null)return;
+  if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
   ArrayList<ScanService.Source> list=new ArrayList<>();
   for(Source s:inputs){if(s.file==null&&(s.address==null||!(s.address.startsWith("http://")||s.address.startsWith("https://")))){status.setText("Geçerli URL girin");return;}list.add(new ScanService.Source(s.address,s.file,s.kind));}
   if(list.isEmpty())return;
