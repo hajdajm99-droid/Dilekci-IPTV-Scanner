@@ -136,11 +136,11 @@ public class ScanService extends Service {
  void report(String label){String s=label+"\nToplam kanal: "+channelCount+"\nTaranan: "+total+"\nBaşarılı: "+ok+"\nBaşarısız: "+fail+"\nAçılmayan: "+unopened+"\nTekrar eden: "+duplicates+"\nSiyah ekran / görüntü yok: "+black+"\nTakılan: "+stalls+"\nKalan: "+Math.max(0,channelCount-total);latest=s; main.post(()->{if(busy)notifyProgress(s);});}
  // 0: başarılı, 1: açılmadı, 2: takıldı, 3: tekrar
  int probe(String link)throws InterruptedException{
-  int first=probeOnce(link);
+  int first=probeOnce(link,false);
   if(cancelled||first==0)return first;
-  return probeOnce(link);
+  return probeOnce(link,true);
  }
- int probeOnce(String link)throws InterruptedException{
+ int probeOnce(String link,boolean extended)throws InterruptedException{
   CountDownLatch latch=new CountDownLatch(1);pending=latch;java.util.concurrent.atomic.AtomicInteger outcome=new java.util.concurrent.atomic.AtomicInteger(1);
   main.post(()->{if(cancelled){latch.countDown();return;}try{
    if(player==null)player=new ExoPlayer.Builder(this).build();player.setVolume(0);
@@ -195,14 +195,14 @@ public class ScanService extends Service {
      if(started!=0){
       if(current.isPlaying()&&pos>lastPosition)lastAdvance=now;
       lastPosition=pos;
-      if(now-lastAdvance>=5000){outcome.set(2);latch.countDown();return;}
+      if(now-lastAdvance>=(extended?12000:5000)){outcome.set(2);latch.countDown();return;}
       if(now-lastSample>=1000){
        lastSample=now;samples++;
        if(fresh&&frameBright)bright++;
        if(current.isPlaying()&&now-lastAdvance<2000)playing++;
        if(evidence[1]>lastMotion){motion++;lastMotion=evidence[1];}
       }
-      if(now-started>=15000&&samples>=15){
+      if(now-started>=(extended?25000:15000)&&samples>=(extended?25:15)){
        if(bright*100>=samples*70&&playing*100>=samples*80&&motion>=2&&fresh&&current.isPlaying()&&now-lastAdvance<2000&&pos-initialPosition>=10000){outcome.set(0);latch.countDown();return;}
        outcome.set(bright*100<samples*70?4:2);
       }
@@ -213,7 +213,7 @@ public class ScanService extends Service {
    Player.Listener listener=new Player.Listener(){@Override public void onRenderedFirstFrame(){rendered[0]=true;}@Override public void onPlayerError(PlaybackException e){android.util.Log.w("DilekciScan","Playback error: "+e.errorCode);latch.countDown();}@Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED)latch.countDown();}};current.addListener(listener);activeListener=listener;
    current.setMediaItem(MediaItem.fromUri(link));current.prepare();current.play();main.post(check);
   }catch(Exception e){android.util.Log.w("DilekciScan","Probe error",e);latch.countDown();}});
-  latch.await(40,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){if(activeListener!=null)player.removeListener(activeListener);activeListener=null;player.stop();player.clearMediaItems();player.clearVideoSurface();}if(reader!=null){reader.close();reader=null;}}finally{released.countDown();}});if(!released.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Player cleanup timeout");pending=null;return answer;
+  latch.await(extended?80:40,TimeUnit.SECONDS);int answer=outcome.get();latch.countDown();CountDownLatch released=new CountDownLatch(1);main.post(()->{try{if(player!=null){if(activeListener!=null)player.removeListener(activeListener);activeListener=null;player.stop();player.clearMediaItems();player.clearVideoSurface();}if(reader!=null){reader.close();reader=null;}}finally{released.countDown();}});if(!released.await(10,TimeUnit.SECONDS))throw new IllegalStateException("Player cleanup timeout");pending=null;return answer;
  }
     @Override public void onDestroy() {
         cancelled=true; if(pending!=null)pending.countDown();
