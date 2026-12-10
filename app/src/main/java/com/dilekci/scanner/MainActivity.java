@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
  }
  void discoverCountry(String code){
   if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
+  if(code.isEmpty()){chooseWorldCatalog();return;}
   discovering=true;controls(false);stop.setEnabled(false);status.setText("Ülke listesi alınıyor...");
   new Thread(()->{
    File output=null;int count=0, successful=0;
@@ -112,6 +113,16 @@ public class MainActivity extends Activity {
    }catch(Exception e){if(output!=null)output.delete();final String message=e.getMessage();main.post(()->{discovering=false;controls(false);status.setText("Katalog araması: "+message);});}
 
   }).start();
+ }
+ void chooseWorldCatalog(){
+  final String[] names={"Broadcast Atlas", "IPTV-org", "İki kataloğu birleştir"};
+  final String[] addresses={"https://broadcastatlas.com/official.m3u", "https://iptv-org.github.io/iptv/index.m3u"};
+  new AlertDialog.Builder(this).setTitle("Dünya yayın kaynakları").setItems(names,(dialog,which)->{
+   ArrayList<Source> selected=new ArrayList<>();
+   if(which==2){for(String address:addresses)selected.add(new Source(address,null));}
+   else selected.add(new Source(addresses[which],null));
+   new AlertDialog.Builder(this).setTitle(names[which]).setMessage("Yalnızca erişim izniniz olan yayınları tarayın.").setNegativeButton("İptal",null).setPositiveButton("Tara",(d,w)->beginSources(selected)).show();
+  }).setNegativeButton("İptal",null).show();
  }
  void automaticSources(){
   if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
