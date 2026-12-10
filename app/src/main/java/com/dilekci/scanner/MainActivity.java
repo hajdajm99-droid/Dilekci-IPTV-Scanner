@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
    else {new AlertDialog.Builder(this).setMessage("Komut tanınmadı.").setPositiveButton("Tamam",null).show();return;}
    final String country=scope.equals("Dünya geneli")?"":countryCode(scope);
    if(country==null){Toast.makeText(this,"Ülke tanınmadı",Toast.LENGTH_LONG).show();return;}
-   new AlertDialog.Builder(this).setTitle("M3U arama: "+scope).setMessage("Broadcast Atlas kataloğu kullanılacak. Yalnızca erişim izniniz olan yayınları tarayın. Ülke bilgisi olmayan kanallar ülke aramasına alınmaz.").setNegativeButton("İptal",null).setPositiveButton("İzinli taramayı başlat",(dialog,which)->{if(country.isEmpty())begin("https://broadcastatlas.com/official.m3u",null);else discoverCountry(country);}).show();
+   new AlertDialog.Builder(this).setTitle("M3U arama: "+scope).setMessage("Birden fazla açık yayın kataloğu kullanılacak. Yalnızca erişim izniniz olan yayınları tarayın. Ülke bilgisi olmayan kanallar ülke aramasına alınmaz.").setNegativeButton("İptal",null).setPositiveButton("İzinli taramayı başlat",(dialog,which)->{discoverCountry(country);}).show();
   }).show();
  }
  String normalizedCountry(String value){return java.text.Normalizer.normalize(value.toLowerCase(java.util.Locale.ROOT).replace('ı','i'),java.text.Normalizer.Form.NFD).replaceAll("\\p{M}+","").trim();}
@@ -86,21 +86,31 @@ public class MainActivity extends Activity {
   if(discovering||saving||ScanService.busy||ScanService.queued!=null)return;
   discovering=true;controls(false);stop.setEnabled(false);status.setText("Ülke listesi alınıyor...");
   new Thread(()->{
-   File output=null;HttpURLConnection connection=null;int count=0, total=0;
+   File output=null;int count=0, successful=0;
+   String[] catalogs={"https://broadcastatlas.com/official.m3u",code.isEmpty()?"https://iptv-org.github.io/iptv/index.m3u":"https://iptv-org.github.io/iptv/countries/"+code.toLowerCase(java.util.Locale.ROOT)+".m3u"};
+   HashSet<String> seen=new HashSet<>();
    try{
-    URL base=new URL("https://broadcastatlas.com/official.m3u");
-    connection=(HttpURLConnection)base.openConnection();connection.setConnectTimeout(15000);connection.setReadTimeout(15000);
-    if(connection.getResponseCode()!=200)throw new IOException("Katalog erişilemedi");
-    output=File.createTempFile("country_",".m3u",getCacheDir());
-    try(BufferedReader reader=new BufferedReader(new InputStreamReader(connection.getInputStream(),StandardCharsets.UTF_8));BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(output),StandardCharsets.UTF_8))){
-     writer.write("#EXTM3U\n");String line,meta=null;long size=0;
-     while((line=reader.readLine())!=null){size+=line.length()+1;if(size>20000000)throw new IOException("Katalog boyut sınırı");line=line.trim();if(line.startsWith("#EXTINF:")){meta=line;continue;}if(line.isEmpty()||line.startsWith("#"))continue;
-      if(meta!=null)total++; if(meta!=null&&matchesCountry(meta,code)){URL link=new URL(base,line);if(link.getProtocol().equals("https")||link.getProtocol().equals("http")){writer.write(meta+"\n"+link+"\n");count++;}}meta=null;
+    output=File.createTempFile("catalog_",".m3u",getCacheDir());
+    try(BufferedWriter writer=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(output),StandardCharsets.UTF_8))){
+     writer.write("#EXTM3U\n");
+     for(int i=0;i<catalogs.length;i++){
+      HttpURLConnection connection=null;
+      try{
+       URL base=new URL(catalogs[i]);connection=(HttpURLConnection)base.openConnection();connection.setConnectTimeout(10000);connection.setReadTimeout(10000);
+       if(connection.getResponseCode()!=200)continue;
+       try(BufferedReader reader=new BufferedReader(new InputStreamReader(connection.getInputStream(),StandardCharsets.UTF_8))){
+        String line,meta=null;long size=0;
+        while((line=reader.readLine())!=null){size+=line.length()+1;if(size>20000000)throw new IOException("Katalog boyut sınırı");line=line.trim();if(line.startsWith("#EXTINF:")){meta=line;continue;}if(line.isEmpty()||line.startsWith("#"))continue;
+         if(meta!=null&&(code.isEmpty()||i==1||matchesCountry(meta,code))){URL link=new URL(base,line);String address=link.toString();if((link.getProtocol().equals("https")||link.getProtocol().equals("http"))&&seen.add(address)){writer.write(meta+"\n"+address+"\n");count++;}}meta=null;
+        }
+       }successful++;
+      }catch(IOException ignored){}finally{if(connection!=null)connection.disconnect();}
      }
     }
-    if(count==0)throw new IOException("Katalogda "+total+" kanal okundu; "+code+" için ülke bilgisi bulunamadı");
-    final File ready=output;main.post(()->{discovering=false;if(isFinishing()||isDestroyed()){ready.delete();return;}begin(null,Uri.fromFile(ready));});
-   }catch(Exception e){if(output!=null)output.delete();final String message=e.getMessage();main.post(()->{discovering=false;controls(false);status.setText("Ülke araması: "+message);});}finally{if(connection!=null)connection.disconnect();}
+    if(count==0)throw new IOException("Uygun kanal bulunamadı; erişilen katalog: "+successful);
+    final File ready=output;final int found=count;final int loaded=successful;main.post(()->{discovering=false;if(isFinishing()||isDestroyed()){ready.delete();return;}Toast.makeText(this,loaded+" katalog, "+found+" benzersiz kanal",Toast.LENGTH_LONG).show();begin(null,Uri.fromFile(ready));});
+   }catch(Exception e){if(output!=null)output.delete();final String message=e.getMessage();main.post(()->{discovering=false;controls(false);status.setText("Katalog araması: "+message);});}
+
   }).start();
  }
  void automaticSources(){
