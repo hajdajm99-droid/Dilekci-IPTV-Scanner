@@ -53,7 +53,7 @@ public class ScanService extends Service {
 
  void readPlaylist(InputStream stream,URL baseUrl,BufferedWriter q)throws IOException{
   BufferedReader in=new BufferedReader(new InputStreamReader(stream,StandardCharsets.UTF_8),65536);
-     String line,meta=null;while(!cancelled&&(line=in.readLine())!=null){line=line.trim();if(line.startsWith("\uFEFF"))line=line.substring(1);if(line.startsWith("#EXTINF:")){meta=line;continue;}if(line.isEmpty()||line.startsWith("#"))continue;
+     String line,meta=null;long chars=0;while(!cancelled&&(line=in.readLine())!=null){chars+=line.length()+1;if(chars>20000000)throw new IOException("Liste boyut sınırı");line=line.trim();if(line.startsWith("\uFEFF"))line=line.substring(1);if(line.startsWith("#EXTINF:")){meta=line;continue;}if(line.isEmpty()||line.startsWith("#"))continue;
       String link=line;if(baseUrl!=null)try{link=new URL(baseUrl,line).toString();}catch(Exception ignored){}
       if(!link.startsWith("http://")&&!link.startsWith("https://")){meta=null;continue;}
       channelCount++;q.write((meta==null?"#EXTINF:-1,Kanal "+channelCount:meta)+"\n"+link+"\n");meta=null;
@@ -110,8 +110,10 @@ public class ScanService extends Service {
    if(n==7&&sig[0]==82&&sig[1]==97&&sig[2]==114&&sig[3]==33&&sig[4]==26&&sig[5]==7){
     if(sig[6]!=0&&sig[6]!=1)throw new IOException("Bilinmeyen RAR formati");
     readRar(in,q);
-   }else readPlaylist(in,source.address==null?null:new URL(source.address),q);
-  }
+   }else if(n>=2&&sig[0]==31&&(sig[1]&255)==139){try(InputStream gz=new java.util.zip.GZIPInputStream(in)){readPlaylist(gz,null,q);}}
+   else if(n>=4&&sig[0]==80&&sig[1]==75&&sig[2]==3&&sig[3]==4){try(java.util.zip.ZipInputStream zip=new java.util.zip.ZipInputStream(in)){java.util.zip.ZipEntry entry;while(!cancelled&&(entry=zip.getNextEntry())!=null){String name=entry.getName().toLowerCase(java.util.Locale.ROOT);if(!entry.isDirectory()&&(name.endsWith(".m3u")||name.endsWith(".m3u8")||name.endsWith(".txt")))readPlaylist(zip,null,q);zip.closeEntry();}}}
+   else readPlaylist(in,source.address==null?null:new URL(source.address),q);
+  }catch(Exception sourceError){report("Kaynak okunamadı; diğer kaynaklara geçiliyor");}
  }
  }
  report("Kanal sayımı tamamlandı");HashSet<java.util.UUID> seen=new HashSet<>();
